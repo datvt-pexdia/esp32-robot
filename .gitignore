@@ -1,0 +1,24 @@
+# ESP-IDF build output / generated config
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+sdkconfig.old_*
+dependencies.lock
+
+# runtime logs
+logs/
+*.csv
+
+# secrets: Wi-Fi hotspot password (see max-ir-stream/README.md, make your own)
+hotspot_credentials.txt
+
+# local
+__pycache__/
+*.pyc
+*.bak_*
+.claude/settings.local.json
+.vscode/
+
+# third-party reference documents (not ours to redistribute)
+*.pdf

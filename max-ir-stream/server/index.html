@@ -1,0 +1,838 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot MAX: dashboard</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --page: #f6f6f4;
+    --surface-1: #ffffff;
+    --border: #e3e3e0;
+    --grid: #ececea;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --series-1: #257de0;   /* mắt trái (D9) */
+    --series-2: #f47230;   /* mắt phải (DA) */
+    --good: #0a7d24;
+    --warn: #b25e00;
+    --muted-fill: #e9e9e6;
+  }
+  @media (prefers-color-scheme: dark) {
+    .viz-root {
+      color-scheme: dark;
+      --page: #111111;
+      --surface-1: #191919;
+      --border: #2e2e2e;
+      --grid: #262626;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --good: #3fbf5a;
+      --warn: #e0a040;
+      --muted-fill: #2a2a2a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .viz-root { background: var(--page); color: var(--text-primary); min-height: 100vh; padding: 20px; }
+  .wrap { max-width: 1080px; margin: 0 auto; display: grid; gap: 16px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 20px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  .status { display: flex; gap: 16px; flex-wrap: wrap; color: var(--text-secondary); font-size: 13px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--text-secondary); }
+  .dot.on { background: var(--good); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .verdict { display: flex; align-items: center; gap: 18px; }
+  .verdict .arrow { font-size: 40px; width: 56px; text-align: center; line-height: 1; }
+  .verdict .main { font-size: 26px; font-weight: 700; }
+  .verdict .sub { color: var(--text-secondary); font-size: 14px; }
+  .eyes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .eye h2 { font-size: 14px; margin: 0 0 6px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .eye .value { font-size: 38px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .eye .value small { font-size: 15px; color: var(--text-secondary); font-weight: 500; margin-left: 6px; }
+  .eye .delta { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  .eye .delta b { color: var(--text-primary); }
+  .eye .seen { font-weight: 650; }
+  .meter { position: relative; height: 14px; border-radius: 7px; background: var(--muted-fill); margin: 12px 0 4px; overflow: visible; }
+  .meter .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 7px; transition: width 80ms linear; }
+  .meter .tick { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text-primary); border-radius: 1px; }
+  .meter .tick.thr { background: var(--text-secondary); }
+  .meter-legend { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
+  .chart-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .chart-head h2 { font-size: 15px; margin: 0; }
+  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--text-secondary); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 18px; height: 2px; border-radius: 1px; }
+  .chart-box { position: relative; }
+  canvas { width: 100%; height: 300px; display: block; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+         border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.12); display: none;
+         white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; }
+  .controls label { font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border);
+           background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+  button:hover { border-color: var(--text-secondary); }
+  .hint { font-size: 13px; color: var(--text-secondary); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 500; }
+  details summary { cursor: pointer; font-size: 14px; }
+  .robot .rhead { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; margin-bottom: 10px; }
+  .robot h2 { font-size: 15px; margin: 0; }
+  .robot .rrow { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-top: 10px; }
+  .robot label.f { font-size: 13px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 3px; }
+  .robot input[type=number], .robot select { width: 90px; font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+  .robot .safety { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .robot .safety input { width: 18px; height: 18px; }
+  .robot button:disabled { opacity: .45; cursor: not-allowed; }
+  .robot button.big { font-size: 16px; padding: 10px 18px; font-weight: 650; }
+  .robot button.stop { background: #c8292b; border-color: #c8292b; color: #fff; font-size: 17px; font-weight: 700; padding: 10px 26px; margin-left: auto; }
+  .robot .wstats { margin-top: 12px; font-size: 14px; }
+  .robot .warn { font-weight: 700; }
+  .robot .log { font: 12px/1.4 ui-monospace, Consolas, monospace; background: var(--page); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; height: 220px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
+  .radar { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr); gap: 18px; align-items: start; }
+  .radar canvas { height: 320px; }
+  .radar h2 { font-size: 15px; margin: 0 0 8px; }
+  .radar .facts { display: grid; gap: 12px; align-content: start; }
+  .radar .fact .k { font-size: 12px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .04em; }
+  .radar .fact .v { font-size: 20px; font-weight: 650; }
+  .radar .fact .v.small { font-size: 15px; font-weight: 500; }
+  .radar ol { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--text-secondary); }
+  .radar ol li:first-child { color: var(--text-primary); }
+  .calib { display: grid; gap: 14px; }
+  .calib h2 { font-size: 15px; margin: 0; }
+  .calib .params { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+  .calib .params label, .calib .add label { font-size: 13px; display: flex; flex-direction: column; gap: 3px; color: var(--text-secondary); }
+  .calib input[type=number] { width: 96px; font: inherit; font-size: 14px; padding: 5px 7px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+  .calib .add { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; }
+  .calib td button { padding: 2px 8px; font-size: 12px; }
+  @media (max-width: 760px) { .radar { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { .eyes { grid-template-columns: 1fr; } .verdict .main { font-size: 21px; } }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<div class="wrap">
+  <header>
+    <h1>Robot MAX: dashboard</h1>
+    <div class="status">
+      <span><span class="dot" id="dot"></span><span id="conn">Đang chờ dữ liệu…</span></span>
+      <span id="rate">0 mẫu/s</span>
+      <span id="src"></span>
+    </div>
+  </header>
+
+  <section class="card verdict" aria-live="polite">
+    <div class="arrow" id="arrow" aria-hidden="true">·</div>
+    <div>
+      <div class="main" id="verdict">Đang lấy mức nền…</div>
+      <div class="sub" id="verdictSub">Không để gì trước cảm biến trong 2 giây đầu.</div>
+    </div>
+  </section>
+
+  <section class="card robot">
+    <div class="rhead">
+      <h2>Robot</h2>
+      <span class="hint"><span class="dot" id="rbDot"></span><span id="rbStatus">Chưa nhận nhịp tim từ robot</span></span>
+      <a class="hint" href="/robot.html">Trang đo cân bằng</a>
+    </div>
+    <div class="rrow" style="align-items:center">
+      <label class="safety"><input type="checkbox" id="rbSafe"> Sàn trống quanh robot, có người đứng cạnh, sẵn sàng tắt nguồn motor
+        <span class="hint">(mở khoá nút chạy, tự khoá lại sau 10 phút)</span></label>
+      <button class="stop" id="rbStop" title="Phím Esc">DỪNG</button>
+    </div>
+    <div class="rrow">
+      <button class="big motion" id="rbWander">▶ Đi dạo tự tránh vật</button>
+      <label class="f">Thời gian (s)<input type="number" id="rbWsec" value="60" min="5" max="300"></label>
+      <label class="f">Tốc độ<select id="rbBase"></select></label>
+      <label class="f">Ngưỡng IR (robot)<input type="number" id="rbThr" value="20" min="6" max="80"></label>
+      <button class="motion" id="rbF">↑ Tiến 1,5 s</button>
+      <button class="motion" id="rbB">↓ Lùi 1,5 s</button>
+      <button id="rbCal" title="Robot đứng yên, không có vật phía trước">Lấy nền IR trên robot</button>
+      <button id="rbD">Dò lại motor + IR</button>
+      <button id="rbOta">Cập nhật firmware qua Wi-Fi</button>
+    </div>
+    <div class="wstats" aria-live="polite">Trạng thái: <b id="rbMode">--</b> · Đoạn đi thẳng: <span id="rbSeg">0</span> ·
+      Tránh nhờ IR: <b id="rbObs">0</b> · Kẹt bánh: <b id="rbStall">0</b> · Lần tránh gần nhất: <span id="rbLast">--</span></div>
+    <details><summary class="hint">Log robot</summary><div class="log" id="rbLog"></div></details>
+  </section>
+
+  <section class="card radar">
+    <div>
+      <h2>Radar 50 cm (ước lượng)</h2>
+      <canvas id="radar" aria-label="Radar: vị trí ước lượng của vật phía trước robot"></canvas>
+    </div>
+    <div class="facts" aria-live="polite">
+      <div class="fact"><div class="k">Vị trí</div><div class="v" id="rPos">Không thấy vật</div></div>
+      <div class="fact"><div class="k">Khoảng cách</div><div class="v" id="rDist">--</div></div>
+      <div class="fact"><div class="k">Chuyển động</div><div class="v" id="rMove">--</div></div>
+      <div class="fact"><div class="k">Các lượt gần nhất</div><ol id="rPasses"><li>Chưa có</li></ol></div>
+      <div class="hint">Vị trí giải theo mô hình hình học hai mắt (khung hiệu chỉnh bên dưới, đang khớp bằng hộp hồng). Vật tối màu hoặc nhỏ hơn hộp sẽ hiện xa hơn thực tế. Viền nét đứt là vùng giao, nơi cả hai mắt cùng thấy; ngoài vùng đó chỉ một mắt thấy nên góc rõ hơn, khoảng cách kém chắc hơn.</div>
+    </div>
+  </section>
+
+  <section class="card calib">
+    <h2>Hiệu chỉnh radar theo hình học hai mắt</h2>
+    <div class="hint">Mô hình: mỗi mắt ở ±(khoảng cách/2) quanh tâm, nghiêng ra ngoài một góc, chùm nhìn dạng chuông rộng σ, tín hiệu ≈ k · chuông(góc lệch) / rⁿ.
+      Radar tìm vị trí (góc, khoảng cách) sao cho hai mắt tính ra khớp nhất với hai số đo. k phụ thuộc vật: khớp bằng vật nào thì khoảng cách đúng nhất với vật đó.</div>
+    <div class="params">
+      <label>Khoảng cách 2 mắt (cm)<input type="number" id="gB" step="0.1"></label>
+      <label>Mắt nghiêng ra ngoài (°)<input type="number" id="gToe" step="1"></label>
+      <label>Độ rộng chùm σ (°)<input type="number" id="gSig" step="1"></label>
+      <label>Số mũ khoảng cách n<input type="number" id="gN" step="0.25"></label>
+      <label>Hệ số phản xạ k<input type="number" id="gK" step="1000"></label>
+    </div>
+    <div class="add">
+      <label>Khoảng cách vuông góc (cm)<input type="number" id="cY" value="17" step="0.5"></label>
+      <label>Góc lệch (°, âm = trái)<input type="number" id="cA" value="-30" step="1"></label>
+      <button id="btnCap">Ghi điểm tại vị trí vật hiện tại (2 s)</button>
+      <button id="btnFit">Tự khớp từ các điểm</button>
+      <button id="btnGeoReset">Khôi phục mặc định</button>
+    </div>
+    <div class="hint" id="fitInfo"></div>
+    <table>
+      <thead><tr><th>Điểm</th><th>Vuông góc</th><th>Góc</th><th>Đo trái</th><th>Đo phải</th><th>Mô hình trái</th><th>Mô hình phải</th><th></th></tr></thead>
+      <tbody id="calRows"></tbody>
+    </table>
+  </section>
+
+  <section class="eyes">
+    <div class="card eye" id="eyeL">
+      <h2><span class="swatch" style="background:var(--series-1)"></span>Mắt trái (D9)</h2>
+      <div class="value" data-k="value">--</div>
+      <div class="delta" data-k="delta">so với nền: --</div>
+      <div class="meter"><div class="fill" data-k="fill" style="background:var(--series-1)"></div>
+        <div class="tick" data-k="base" title="mức nền"></div><div class="tick thr" data-k="thr" title="ngưỡng thấy vật"></div></div>
+      <div class="meter-legend"><span>0x00</span><span>▮ nền · ▮ ngưỡng</span><span>0xA0</span></div>
+    </div>
+    <div class="card eye" id="eyeR">
+      <h2><span class="swatch" style="background:var(--series-2)"></span>Mắt phải (DA)</h2>
+      <div class="value" data-k="value">--</div>
+      <div class="delta" data-k="delta">so với nền: --</div>
+      <div class="meter"><div class="fill" data-k="fill" style="background:var(--series-2)"></div>
+        <div class="tick" data-k="base" title="mức nền"></div><div class="tick thr" data-k="thr" title="ngưỡng thấy vật"></div></div>
+      <div class="meter-legend"><span>0x00</span><span>▮ nền · ▮ ngưỡng</span><span>0xA0</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="chart-head">
+      <h2>Số analog 20 giây gần nhất (đã làm mượt)</h2>
+      <div class="legend">
+        <span><i style="background:var(--series-1)"></i>Mắt trái (D9)</span>
+        <span><i style="background:var(--series-2)"></i>Mắt phải (DA)</span>
+        <span><i style="background:var(--text-secondary);height:0;border-top:2px dashed var(--text-secondary)"></i>Mức nền</span>
+      </div>
+    </div>
+    <div class="chart-box" id="chartBox">
+      <canvas id="chart" aria-label="Biểu đồ số analog mắt trái và mắt phải theo thời gian"></canvas>
+      <div class="tip" id="tip"></div>
+    </div>
+  </section>
+
+  <section class="card controls">
+    <button id="btnBase">Lấy lại mức nền (2 s)</button>
+    <label>Ngưỡng thấy vật: + <input type="range" id="thr" min="6" max="60" step="1" value="24"> <b id="thrVal">24</b></label>
+    <label><input type="checkbox" id="autoBase"> Tự chỉnh mức nền theo ánh sáng</label>
+    <button id="btnPause">Tạm dừng biểu đồ</button>
+    <span class="hint">DD: <b id="dd">--</b> · lỗi đọc: <span id="err">0</span> · Wi-Fi: <span id="rssi">--</span></span>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Bảng 15 mẫu gần nhất</summary>
+      <table>
+        <thead><tr><th>Giờ</th><th>Mẫu #</th><th>D9 trái</th><th>DA phải</th><th>Δ trái</th><th>Δ phải</th><th>DD</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </details>
+  </section>
+  <p class="hint">Gợi ý: số càng cao là phản xạ hồng ngoại càng mạnh, tức vật càng gần hoặc càng sáng màu. Vật đen ở xa có thể làm số <i>giảm</i> vì che mất phần tường phía sau. Ánh sáng phòng làm mức nền thay đổi. Khi bật "Tự chỉnh mức nền", nền tự trượt theo lúc không có vật (vật để yên lâu trước cảm biến cũng dần thành nền). Đổi chỗ đặt robot thì vẫn nên bấm "Lấy lại mức nền". Trong tối số nhiễu nhiều hơn (±6-8), số hiển thị là trung vị 5 mẫu gần nhất, chữ "thô" là lần đọc mới nhất.</p>
+</div>
+</div>
+
+<script>
+(() => {
+  const WINDOW_MS = 20000, METER_MIN = 0x00, METER_MAX = 0xA0, SMOOTH_N = 5;
+  const samples = [];
+  let base = null, baseCollect = null, paused = false, lastRx = 0, errCount = 0, baseNote = '';
+  const thrInput = document.getElementById('thr');
+  const autoBase = document.getElementById('autoBase');
+  autoBase.checked = localStorage.getItem('irAutoBase') !== '0';
+  let thr = +(localStorage.getItem('irThr') || 24);
+  thrInput.value = thr; document.getElementById('thrVal').textContent = thr;
+  try { base = JSON.parse(localStorage.getItem('irBase')); } catch (e) { base = null; }
+  if (!base) startBaseline();
+
+  const hex = v => v == null || v < 0 ? '--' : '0x' + Math.round(v).toString(16).toUpperCase().padStart(2, '0');
+  const css = n => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(n).trim();
+  const fmtTime = ms => new Date(ms).toLocaleTimeString('vi-VN', { hour12: false }) + '.' + String(ms % 1000).padStart(3, '0').slice(0, 1);
+
+  function startBaseline() {
+    baseNote = '';
+    baseCollect = { until: Date.now() + 2000, l: [], r: [] };
+    setVerdict('·', 'Đang lấy mức nền…', 'Không để gì trước cảm biến trong 2 giây.');
+  }
+  function median(a) { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
+
+  function setVerdict(arrow, main, sub) {
+    document.getElementById('arrow').textContent = arrow;
+    document.getElementById('verdict').textContent = main;
+    document.getElementById('verdictSub').textContent = sub;
+  }
+
+  // Dùng số đã làm mượt (trung vị SMOOTH_N mẫu): trong tối nhiễu ±6-8, trung vị bớt chớp.
+  function seen(key, b) {
+    const s = samples[samples.length - 1];
+    const v = s && (key === 'd9' ? s.s9 : s.sa);
+    return v != null && v >= 0 && b != null && v - b >= thr;
+  }
+
+  function strength(d) {
+    if (d >= 50) return 'rất gần';
+    if (d >= 30) return 'gần';
+    return 'hơi xa';
+  }
+
+  function updateEye(id, v, raw, b) {
+    const el = document.getElementById(id);
+    const q = k => el.querySelector(`[data-k="${k}"]`);
+    q('value').innerHTML = v >= 0 ? `${hex(v)}<small>${Math.round(v)} · thô ${raw >= 0 ? raw : '--'}</small>` : '--';
+    const pct = x => Math.max(0, Math.min(100, (x - METER_MIN) / (METER_MAX - METER_MIN) * 100));
+    q('fill').style.width = (v >= 0 ? pct(v) : 0) + '%';
+    if (b != null) {
+      q('base').style.left = `calc(${pct(b)}% - 1px)`;
+      q('thr').style.left = `calc(${pct(b + thr)}% - 1px)`;
+      const d = Math.round(v - b);
+      const isSeen = id === 'eyeL' ? seen('d9', b) : seen('da', b);
+      q('delta').innerHTML = `so với nền ${hex(b)}: <b>${d >= 0 ? '+' : ''}${d}</b>` +
+        (isSeen ? ` · <span class="seen">thấy vật (${strength(d)})</span>` : d <= -thr ? ' · tối hơn nền' : '');
+    }
+  }
+
+  function updateVerdict(s) {
+    if (!base || baseCollect) return;
+    const L = seen('d9', base.l), R = seen('da', base.r);
+    const dL = Math.round(s.s9 - base.l), dR = Math.round(s.sa - base.r);
+    // DD (phát hiện chủ động): 3 mẫu gần nhất đều khác EE thì coi là cảm biến tự báo có vật
+    const last = samples.slice(-3).filter(x => x.dd >= 0 && x.dd !== 0xFF);
+    const ddSeen = last.length === 3 && last.every(x => x.dd !== 0xEE);
+    const ddSide = ddSeen ? ((s.dd >> 4) < 0xE && (s.dd & 15) < 0xE ? 'cả hai mắt' : (s.dd >> 4) < 0xE ? 'mắt trái' : 'mắt phải') : '';
+    const ddTxt = ddSeen ? ` · DD xác nhận ✓ (${hex(s.dd)})` : ' · DD chưa xác nhận (có thể do ánh sáng/nhiễu)';
+    if (L && R) {
+      const side = Math.abs(dL - dR) >= 8 ? (dL > dR ? ', lệch trái' : ', lệch phải') : '';
+      setVerdict('↑', 'Vật ở GIỮA' + side, `Cả hai mắt thấy · trái +${dL}, phải +${dR} · ${strength(Math.max(dL, dR))}` + ddTxt);
+    } else if (L) setVerdict('←', 'Vật bên TRÁI', `Mắt trái +${dL} (${strength(dL)}), mắt phải ${dR >= 0 ? '+' : ''}${dR}` + ddTxt);
+    else if (R) setVerdict('→', 'Vật bên PHẢI', `Mắt phải +${dR} (${strength(dR)}), mắt trái ${dL >= 0 ? '+' : ''}${dL}` + ddTxt);
+    else if (ddSeen) setVerdict('•', 'Có thể có vật ở xa',
+      `Analog chưa vượt ngưỡng (trái ${dL >= 0 ? '+' : ''}${dL}, phải ${dR >= 0 ? '+' : ''}${dR}) nhưng DD đang báo có vật ở ${ddSide} (${hex(s.dd)})`);
+    else setVerdict('·', 'Không thấy vật', `Chênh so với nền: trái ${dL >= 0 ? '+' : ''}${dL}, phải ${dR >= 0 ? '+' : ''}${dR} (ngưỡng +${thr})` +
+      (baseNote ? ` · ${baseNote}` : ''));
+  }
+
+  function onSample(s, replay) {
+    if (s.d9 == null || s.da == null) return;
+    samples.push(s);
+    const win = samples.slice(-SMOOTH_N);
+    const sm = k => { const a = win.map(x => x[k]).filter(v => v >= 0); return a.length ? median(a) : -1; };
+    s.s9 = sm('d9'); s.sa = sm('da');
+    while (samples.length && samples[0].rx * 1000 < Date.now() - 5 * 60000) samples.shift();
+    lastRx = Date.now(); errCount = s.err ?? errCount;
+    if (baseCollect && !replay) {
+      if (s.d9 >= 0) baseCollect.l.push(s.d9);
+      if (s.da >= 0) baseCollect.r.push(s.da);
+      if (Date.now() >= baseCollect.until && baseCollect.l.length >= 3 && baseCollect.r.length >= 3) {
+        base = { l: median(baseCollect.l), r: median(baseCollect.r) };
+        localStorage.setItem('irBase', JSON.stringify(base));
+        baseCollect = null;
+      }
+    }
+    // Tự chỉnh nền khi không có vật: số giảm (tắt đèn) thì theo nhanh, số tăng thì theo chậm (~7 s)
+    // để vật tiến lại gần không bị nuốt vào nền. Đang thấy vật thì nền đứng yên.
+    if (!replay && !baseCollect && base && autoBase.checked && !seen('d9', base.l) && !seen('da', base.r)) {
+      for (const [e, v] of [['l', s.s9], ['r', s.sa]]) {
+        if (v >= 0) base[e] += (v - base[e]) * (v < base[e] ? 0.15 : 0.02);
+      }
+      if (s.seq % 20 === 0) localStorage.setItem('irBase', JSON.stringify(base));
+    }
+    // Đang "thấy vật" mà số đứng yên tuyệt đối 8 s (bật đèn làm cả hai mắt nhảy rồi đứng im, 26/11):
+    // coi là ánh sáng đổi, đặt lại nền. Tay người luôn rung nên không bị nhầm; vật để yên > 8 s thì thành nền.
+    if (!replay && !baseCollect && base && autoBase.checked && (seen('d9', base.l) || seen('da', base.r))) {
+      const w = samples.filter(x => x.rx >= s.rx - 8 && x.s9 >= 0 && x.sa >= 0);
+      const span = k => Math.max(...w.map(x => x[k])) - Math.min(...w.map(x => x[k]));
+      // DD = phát hiện chủ động, không theo ánh sáng: không vật -> EE (99,9% tối, 96% sáng); hộp 14 cm -> A4/94 (100%).
+      // Chỉ coi là đổi ánh sáng khi DD vẫn EE gần như suốt 8 s; DD báo vật thì không bao giờ nuốt vào nền.
+      const ddClear = w.filter(x => x.dd === 0xEE).length >= 0.9 * w.length;
+      // Đổi ánh sáng làm HAI mắt nhảy gần bằng nhau (+24/+24 lúc bật đèn); vật lệch một bên chỉ làm một mắt
+      // tăng (hộp 17 cm lệch trái 30°: +13/+1, DD vẫn EE) -> không được nuốt vào nền.
+      const rl = s.s9 - base.l, rr = s.sa - base.r;
+      const bothEven = Math.min(rl, rr) >= 0.6 * Math.max(rl, rr);
+      if (w.length >= 30 && w[0].rx <= s.rx - 7.5 && span('s9') <= 4 && span('sa') <= 4 && ddClear && bothEven) {
+        base = { l: s.s9, r: s.sa };
+        localStorage.setItem('irBase', JSON.stringify(base));
+        baseNote = `${fmtTime(Math.round(s.rx * 1000))}: số đứng yên 8 s, đã tự đặt lại mức nền (đổi ánh sáng?)`;
+      }
+    }
+    updateEye('eyeL', s.s9, s.d9, base?.l);
+    updateEye('eyeR', s.sa, s.da, base?.r);
+    updateVerdict(s);
+    if (!replay) updateRadar(s);
+    const dd = s.dd;
+    document.getElementById('dd').textContent = dd >= 0 ? `${hex(dd)} (trái ${(dd >> 4).toString(16).toUpperCase()}, phải ${(dd & 15).toString(16).toUpperCase()})` : '--';
+    document.getElementById('err').textContent = errCount;
+    document.getElementById('rssi').textContent = s.rssi ? `${s.rssi} dBm` : 'qua USB';
+    document.getElementById('src').textContent = s.src || '';
+    if (!document.querySelector('details').open) return;
+    const rows = samples.slice(-15).reverse().map(x => `<tr><td>${fmtTime(Math.round(x.rx * 1000))}</td><td>${x.seq}</td>` +
+      `<td>${hex(x.d9)}</td><td>${hex(x.da)}</td><td>${base ? Math.round(x.d9 - base.l) : '--'}</td><td>${base ? Math.round(x.da - base.r) : '--'}</td><td>${hex(x.dd)}</td></tr>`);
+    document.getElementById('rows').innerHTML = rows.join('');
+  }
+
+  // ---- mô hình hình học hai mắt (khớp 26/11 từ hộp hồng: 14 cm giữa -> +46/+48, 17 cm lệch trái 30° -> +13/+1) ----
+  const GEO_DEFAULT = { b: 3.5, toe: 7, sigma: 17, n: 3.5, k: 691254 };
+  const CAL_DEFAULT = [
+    { y: 14, a: 0, dl: 46, dr: 48, note: 'hộp hồng, log 26/11' },
+    { y: 17, a: -30, dl: 13, dr: 1, note: 'log 26/11' },
+  ];
+  let geo = Object.assign({}, GEO_DEFAULT, JSON.parse(localStorage.getItem('irGeo') || '{}'));
+  let calPts = JSON.parse(localStorage.getItem('irCalPts') || 'null') || CAL_DEFAULT.slice();
+  const D2R = Math.PI / 180;
+
+  function predict(x, y, g = geo) {
+    const out = [];
+    for (const [xe, axis] of [[-g.b / 2, -g.toe], [g.b / 2, g.toe]]) {
+      const off = Math.atan2(x - xe, y) / D2R - axis, r = Math.hypot(x - xe, y);
+      out.push(g.k * Math.exp(-off * off / (2 * g.sigma * g.sigma)) / Math.pow(r, g.n));
+    }
+    return out;
+  }
+  const lerr = (p, m) => (Math.log1p(Math.max(0, p)) - Math.log1p(Math.max(0, m))) ** 2;
+
+  // Tìm (góc từ tâm, khoảng cách từ tâm) khớp nhất với hai số đo: lưới 1° x 0,25 cm.
+  function solve(dl, dr) {
+    let best = null;
+    for (let a = -80; a <= 80; a += 1) {
+      const sa = Math.sin(a * D2R), ca = Math.cos(a * D2R);
+      for (let d = 2; d <= RANGE_CM; d += 0.25) {
+        const [pl, pr] = predict(d * sa, d * ca);
+        const e = lerr(pl, dl) + lerr(pr, dr);
+        if (!best || e < best.e) best = { e, a, d };
+      }
+    }
+    return best;
+  }
+
+  function fitGeo() {
+    if (!calPts.length) return null;
+    const ns = calPts.length >= 2 ? [2, 2.5, 2.75, 3, 3.5, 4] : [geo.n];
+    let best = null;
+    for (const n of ns) for (let sigma = 5; sigma <= 60; sigma++) for (let toe = -20; toe <= 30; toe++) {
+      const g = { b: geo.b, toe, sigma, n, k: 1 };
+      const lk = [];
+      for (const p of calPts) {
+        const x = p.y * Math.tan(p.a * D2R), [ul, ur] = predict(x, p.y, g);
+        if (p.dl >= 3) lk.push(Math.log(p.dl) - Math.log(ul));
+        if (p.dr >= 3) lk.push(Math.log(p.dr) - Math.log(ur));
+      }
+      if (!lk.length) continue;
+      g.k = Math.exp(lk.reduce((a, b) => a + b, 0) / lk.length);
+      let e = 0;
+      for (const p of calPts) { const [pl, pr] = predict(p.y * Math.tan(p.a * D2R), p.y, g); e += lerr(pl, p.dl) + lerr(pr, p.dr); }
+      if (!best || e < best.e) best = { e, g };
+    }
+    return best;
+  }
+
+  const gIds = { b: 'gB', toe: 'gToe', sigma: 'gSig', n: 'gN', k: 'gK' };
+  function showGeo() {
+    for (const [k, id] of Object.entries(gIds)) document.getElementById(id).value = k === 'k' ? Math.round(geo[k]) : geo[k];
+    const lo = geo.toe - 1.18 * geo.sigma, hi = -geo.toe + 1.18 * geo.sigma;
+    document.getElementById('calRows').innerHTML = calPts.map((p, i) => {
+      const [pl, pr] = predict(p.y * Math.tan(p.a * D2R), p.y);
+      return `<tr><td>${i + 1}${p.note ? ' · ' + p.note : ''}</td><td>${p.y} cm</td><td>${p.a}°</td><td>+${Math.round(p.dl)}</td><td>+${Math.round(p.dr)}</td>` +
+        `<td>+${pl.toFixed(1)}</td><td>+${pr.toFixed(1)}</td><td><button data-del="${i}">Xoá</button></td></tr>`;
+    }).join('') || '<tr><td colspan="8">Chưa có điểm nào</td></tr>';
+    document.getElementById('fitInfo').textContent = `Vùng giao (cả hai mắt nhận ≥ nửa tín hiệu): ${lo.toFixed(0)}° … ${hi.toFixed(0)}°. ` +
+      `Mỗi mắt nhìn rõ ±${(1.18 * geo.sigma).toFixed(0)}° quanh trục (trục trái ${(-geo.toe)}°, phải +${geo.toe}°).`;
+  }
+  function saveGeo() { localStorage.setItem('irGeo', JSON.stringify(geo)); localStorage.setItem('irCalPts', JSON.stringify(calPts)); showGeo(); }
+
+  // ---- radar ----
+  // chênh lệch (so với nền) -> cm, lòng bàn tay 26/11: +68@5, +19@10, +4@14; nội suy theo log.
+  const CAL = [[110, 3], [68, 5], [38, 7], [19, 10], [9, 12], [4, 14]];
+  const RANGE_CM = 50, IR_MAX_CM = 25, MAX_DEG = 60;  // vẽ tới 50 cm; vật sáng to thấy tới ~20 cm, bàn tay ~14 cm
+  function distCm(S) {
+    if (S >= CAL[0][0]) return CAL[0][1];
+    for (let i = 1; i < CAL.length; i++) if (S >= CAL[i][0]) {
+      const [s0, d0] = CAL[i - 1], [s1, d1] = CAL[i];
+      return d1 + (d0 - d1) * (Math.log(S) - Math.log(s1)) / (Math.log(s0) - Math.log(s1));
+    }
+    return CAL[CAL.length - 1][1];
+  }
+  const track = [], passes = [];
+  let target = null, pass = null, eyeL = 0, eyeR = 0, lastT = 0;
+  const sideText = a => Math.abs(a) < 12 ? 'Ngay phía trước' : `Lệch ${a < 0 ? 'TRÁI' : 'PHẢI'} ~${Math.round(Math.abs(a))}°`;
+
+  function updateRadar(s) {
+    if (!base || baseCollect || s.s9 < 0 || s.sa < 0) return;
+    const now = s.rx * 1000;
+    lastT = now;
+    eyeL = Math.max(0, s.s9 - base.l); eyeR = Math.max(0, s.sa - base.r);
+    const S = Math.max(eyeL, eyeR);
+    if (S >= thr) {
+      const { a, d } = solve(eyeL, eyeR);  // theo mô hình hình học hai mắt
+      target = target ? { a: target.a + (a - target.a) * 0.5, d: target.d + (d - target.d) * 0.5 } : { a, d };
+      track.push({ t: now, a: target.a, d: target.d });
+      if (!pass) pass = { start: now, a0: target.a, dmin: target.d };
+      pass.a1 = target.a; pass.end = now; pass.dmin = Math.min(pass.dmin, target.d);
+    } else {
+      target = null;
+      if (pass && now - pass.end > 600) { finishPass(pass); pass = null; }
+    }
+    while (track.length && track[0].t < now - 2500) track.shift();
+    updateFacts();
+  }
+
+  function slope(w, k) {
+    const mt = w.reduce((x, p) => x + p.t, 0) / w.length, mv = w.reduce((x, p) => x + p[k], 0) / w.length;
+    let num = 0, den = 0;
+    for (const p of w) { num += (p.t - mt) * (p[k] - mv); den += (p.t - mt) ** 2; }
+    return den ? num / den * 1000 : 0;  // đơn vị mỗi giây
+  }
+
+  function motion() {
+    if (!target) return null;
+    const w = track.filter(p => p.t >= lastT - 1200);
+    if (w.length < 4 || w[w.length - 1].t - w[0].t < 500) return null;
+    return { va: slope(w, 'a'), vd: slope(w, 'd') };
+  }
+
+  function updateFacts() {
+    const pos = document.getElementById('rPos'), dist = document.getElementById('rDist'), mv = document.getElementById('rMove');
+    if (!target) {
+      pos.textContent = 'Không thấy vật'; dist.textContent = '--'; mv.textContent = '--';
+      return;
+    }
+    pos.textContent = sideText(target.a);
+    dist.textContent = target.d <= 3.5 ? '≤ 3 cm (rất sát)' : `~${target.d.toFixed(0)} cm`;
+    const m = motion();
+    if (!m) { mv.textContent = 'Đang theo dõi…'; return; }
+    const parts = [];
+    if (m.va >= 15) parts.push(`→ sang PHẢI (${Math.round(m.va)}°/s)`);
+    else if (m.va <= -15) parts.push(`← sang TRÁI (${Math.round(-m.va)}°/s)`);
+    if (m.vd <= -2) parts.push(`lại gần (${(-m.vd).toFixed(0)} cm/s)`);
+    else if (m.vd >= 2) parts.push(`ra xa (${m.vd.toFixed(0)} cm/s)`);
+    mv.textContent = parts.length ? parts.join(', ') : 'Đứng yên';
+  }
+
+  function finishPass(p) {
+    const secs = ((p.end - p.start) / 1000).toFixed(1);
+    let what;
+    if (p.end - p.start < 300) what = 'Chớp qua rất nhanh';
+    else if (p.a0 <= -12 && p.a1 >= 12) what = 'Vật đi từ TRÁI sang PHẢI';
+    else if (p.a0 >= 12 && p.a1 <= -12) what = 'Vật đi từ PHẢI sang TRÁI';
+    else if (Math.abs(p.a1 - p.a0) < 12) what = `Vật xuất hiện ${sideText(p.a0).toLowerCase()} rồi rút ra`;
+    else what = `Vật di chuyển ${p.a1 > p.a0 ? 'sang phải' : 'sang trái'} một đoạn`;
+    passes.unshift(`${fmtTime(Math.round(p.end))}: ${what}, ${secs} s, gần nhất ~${p.dmin.toFixed(0)} cm`);
+    passes.length = Math.min(passes.length, 5);
+    document.getElementById('rPasses').innerHTML = passes.map(x => `<li>${x}</li>`).join('');
+  }
+
+  const rc = document.getElementById('radar'), rx = rc.getContext('2d');
+  function drawRadar() {
+    const dpr = window.devicePixelRatio || 1, w = rc.clientWidth, h = rc.clientHeight;
+    if (rc.width !== w * dpr || rc.height !== h * dpr) { rc.width = w * dpr; rc.height = h * dpr; }
+    rx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    rx.clearRect(0, 0, w, h);
+    const cx = w / 2, cy = h - 22, R = Math.min(w / 2 - 40, (cy - 14) / 1.1);  // chừa chỗ nhãn góc phía trên
+    // thang căn bậc hai: vùng gần (nơi IR đo được) chiếm ~nửa bán kính
+    const rad = d => R * Math.sqrt(Math.max(0, Math.min(d, RANGE_CM)) / RANGE_CM);
+    const P = (a, d) => [cx + rad(d) * Math.sin(a * Math.PI / 180), cy - rad(d) * Math.cos(a * Math.PI / 180)];
+    const PR = (a, r) => [cx + r * Math.sin(a * Math.PI / 180), cy - r * Math.cos(a * Math.PI / 180)];
+    const arcAt = (r, a0, a1, ccw = false) => rx.arc(cx, cy, r, (a0 - 90) * Math.PI / 180, (a1 - 90) * Math.PI / 180, ccw);
+    // vùng nhìn của hai mắt: đậm theo độ mạnh (quét trái-phải 26/11: hai mắt chồng nhau rộng ở giữa)
+    const half = 1.18 * geo.sigma;  // nửa độ rộng ở mức nửa tín hiệu
+    for (const [a0, a1, v, c] of [[-geo.toe - half, -geo.toe + half, eyeL, '--series-1'], [geo.toe - half, geo.toe + half, eyeR, '--series-2']]) {
+      rx.fillStyle = css(c); rx.globalAlpha = 0.05 + 0.3 * Math.min(1, v / 60);
+      rx.beginPath(); rx.moveTo(cx, cy); arcAt(rad(IR_MAX_CM), a0, a1); rx.closePath(); rx.fill();
+    }
+    // viền nét đứt: vùng giao của hai mắt
+    rx.setLineDash([4, 4]); rx.strokeStyle = css('--text-primary'); rx.globalAlpha = 0.6; rx.lineWidth = 1.5;
+    rx.beginPath(); rx.moveTo(cx, cy); arcAt(rad(IR_MAX_CM), geo.toe - half, -geo.toe + half); rx.closePath(); rx.stroke();
+    rx.setLineDash([]); rx.globalAlpha = 1;
+    // ngoài tầm IR: tô xám
+    rx.globalAlpha = 1; rx.fillStyle = css('--muted-fill');
+    rx.beginPath(); arcAt(R, -90, 90); arcAt(rad(IR_MAX_CM), 90, -90, true); rx.closePath(); rx.fill();
+    // vòng khoảng cách + tia góc (màu chữ phụ, mờ: thấy được cả trên nền xám)
+    rx.strokeStyle = css('--text-secondary'); rx.lineWidth = 1; rx.fillStyle = css('--text-secondary');
+    rx.font = '12px system-ui, sans-serif'; rx.textAlign = 'left'; rx.textBaseline = 'middle';
+    for (const d of [5, 10, 20, 30, 50]) {
+      rx.beginPath(); arcAt(rad(d), -90, 90); rx.globalAlpha = 0.3; rx.stroke(); rx.globalAlpha = 1;
+      rx.fillText(`${d}`, cx + rad(d) + 3, cy + 10);
+    }
+    rx.fillText('cm', cx + R + 18, cy + 10);
+    rx.textAlign = 'center';
+    for (const a of [-60, -30, 0, 30, 60]) {
+      const [x, y] = PR(a, R);
+      rx.beginPath(); rx.moveTo(cx, cy); rx.lineTo(x, y); rx.globalAlpha = 0.3; rx.stroke(); rx.globalAlpha = 1;
+      const [lx, ly] = PR(a, R * 1.08);
+      rx.fillText(a === 0 ? '0°' : `${Math.abs(a)}° ${a < 0 ? 'trái' : 'phải'}`, lx, ly);
+    }
+    // nhãn vùng ngoài tầm, có nền để tia 0° không cắt chữ
+    const lblY = cy - (rad(IR_MAX_CM) + R) / 2, lbl = 'thường ngoài tầm IR (> 25 cm)';
+    const lw = rx.measureText(lbl).width + 12;
+    rx.fillStyle = css('--muted-fill'); rx.fillRect(cx - lw / 2, lblY - 9, lw, 18);
+    rx.fillStyle = css('--text-secondary'); rx.fillText(lbl, cx, lblY);
+    // robot + hai mắt
+    rx.fillStyle = css('--text-primary'); rx.beginPath(); rx.roundRect(cx - 22, cy - 2, 44, 16, 5); rx.fill();
+    for (const [dx, c] of [[-11, '--series-1'], [11, '--series-2']]) {
+      rx.fillStyle = css(c); rx.beginPath(); rx.arc(cx + dx, cy + 6, 4.5, 0, 7); rx.fill();
+    }
+    // vệt 2,5 s gần nhất
+    for (let i = 0; i < track.length; i++) {
+      const p = track[i], age = (lastT - p.t) / 2500;
+      const [x, y] = P(p.a, p.d);
+      rx.globalAlpha = Math.max(0, 0.55 * (1 - age));
+      rx.fillStyle = css('--text-secondary'); rx.beginPath(); rx.arc(x, y, 3, 0, 7); rx.fill();
+    }
+    rx.globalAlpha = 1;
+    if (target) {
+      const [x, y] = P(target.a, target.d);
+      rx.fillStyle = css('--text-primary'); rx.beginPath(); rx.arc(x, y, 9, 0, 7); rx.fill();
+      rx.strokeStyle = css('--surface-1'); rx.lineWidth = 2; rx.stroke();
+      rx.fillStyle = css('--text-primary'); rx.font = '600 13px system-ui, sans-serif';
+      rx.textAlign = x > cx ? 'right' : 'left';
+      rx.fillText(target.d <= 3.5 ? '≤3 cm' : `~${target.d.toFixed(0)} cm`, x + (x > cx ? -14 : 14), y - 12);
+    } else {
+      rx.fillStyle = css('--text-secondary'); rx.font = '13px system-ui, sans-serif'; rx.textAlign = 'center';
+      rx.fillText(base && !baseCollect ? 'Không thấy vật' : 'Đang lấy mức nền…', cx, cy - rad(IR_MAX_CM) * 0.6);
+    }
+  }
+
+  // ---- biểu đồ ----
+  const canvas = document.getElementById('chart'), ctx = canvas.getContext('2d');
+  const tip = document.getElementById('tip');
+  let hoverX = null, frozenNow = null;
+  const pad = { l: 52, r: 56, t: 12, b: 26 };
+
+  function draw() {
+    const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const now = paused ? frozenNow : Date.now();
+    const vis = samples.filter(s => s.rx * 1000 >= now - WINDOW_MS && s.rx * 1000 <= now);
+    let lo = Infinity, hi = -Infinity;
+    for (const s of vis) for (const v of [s.s9, s.sa]) if (v >= 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    if (base) { lo = Math.min(lo, base.l, base.r); hi = Math.max(hi, base.l + thr, base.r + thr); }
+    if (!isFinite(lo)) { lo = 0x40; hi = 0x80; }
+    lo = Math.max(0, Math.floor((lo - 6) / 8) * 8); hi = Math.min(255, Math.ceil((hi + 6) / 8) * 8);
+    if (hi - lo < 32) hi = lo + 32;
+    const X = t => pad.l + (t - (now - WINDOW_MS)) / WINDOW_MS * (w - pad.l - pad.r);
+    const Y = v => pad.t + (hi - v) / (hi - lo) * (h - pad.t - pad.b);
+    // lưới + trục
+    ctx.font = '12px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    const step = (hi - lo) > 96 ? 32 : 16;
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+      ctx.strokeStyle = css('--grid'); ctx.lineWidth = 1; ctx.beginPath();
+      ctx.moveTo(pad.l, Y(v) + .5); ctx.lineTo(w - pad.r, Y(v) + .5); ctx.stroke();
+      ctx.fillStyle = css('--text-secondary'); ctx.textAlign = 'right'; ctx.fillText(hex(v), pad.l - 8, Y(v));
+    }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    for (let sec = 20; sec >= 0; sec -= 5) ctx.fillText(sec ? `-${sec}s` : 'bây giờ', X(now - sec * 1000), h - pad.b + 8);
+    // mức nền (nét đứt, cùng màu mắt)
+    if (base) {
+      ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
+      for (const [b, c] of [[base.l, '--series-1'], [base.r, '--series-2']]) {
+        ctx.strokeStyle = css(c); ctx.globalAlpha = .55; ctx.beginPath();
+        ctx.moveTo(pad.l, Y(b)); ctx.lineTo(w - pad.r, Y(b)); ctx.stroke();
+      }
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    // hai đường
+    const series = [['s9', '--series-1', 'Trái'], ['sa', '--series-2', 'Phải']];
+    const ends = [];
+    for (const [k, c, name] of series) {
+      ctx.strokeStyle = css(c); ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.beginPath();
+      let started = false, last = null, prevT = 0;
+      for (const s of vis) {
+        if (s[k] < 0) { started = false; continue; }
+        if (s.rx * 1000 - prevT > 1000) started = false;  // mất dữ liệu > 1 s: ngắt đường
+        prevT = s.rx * 1000;
+        const x = X(s.rx * 1000), y = Y(s[k]);
+        started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true; last = { x, y, v: s[k] };
+      }
+      ctx.stroke();
+      if (last) ends.push({ ...last, c, name });
+    }
+    // nhãn trực tiếp ở cuối đường, đẩy ra nếu chồng nhau
+    ends.sort((a, b) => a.y - b.y);
+    if (ends.length === 2 && ends[1].y - ends[0].y < 16) { const m = (ends[0].y + ends[1].y) / 2; ends[0].ly = m - 8; ends[1].ly = m + 8; }
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '600 12px system-ui, sans-serif';
+    for (const e of ends) {
+      ctx.fillStyle = css(e.c); ctx.beginPath(); ctx.arc(e.x, e.y, 4, 0, 7); ctx.fill();
+      ctx.strokeStyle = css('--surface-1'); ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = css('--text-primary'); ctx.fillText(e.name, e.x + 9, e.ly ?? e.y);
+    }
+    // crosshair + tooltip
+    if (hoverX != null && vis.length) {
+      let best = vis[0];
+      for (const s of vis) if (Math.abs(X(s.rx * 1000) - hoverX) < Math.abs(X(best.rx * 1000) - hoverX)) best = s;
+      const x = X(best.rx * 1000);
+      ctx.strokeStyle = css('--text-secondary'); ctx.lineWidth = 1; ctx.beginPath();
+      ctx.moveTo(x + .5, pad.t); ctx.lineTo(x + .5, h - pad.b); ctx.stroke();
+      for (const [k, c] of series) if (best[k] >= 0) {
+        ctx.fillStyle = css(c); ctx.beginPath(); ctx.arc(x, Y(best[k]), 4.5, 0, 7); ctx.fill();
+        ctx.strokeStyle = css('--surface-1'); ctx.lineWidth = 2; ctx.stroke();
+      }
+      const sg = d => `${d >= 0 ? '+' : ''}${Math.round(d)}`;
+      const dl = base ? ` (${sg(best.s9 - base.l)} so với nền)` : '';
+      const dr = base ? ` (${sg(best.sa - base.r)} so với nền)` : '';
+      tip.innerHTML = `<div>${fmtTime(Math.round(best.rx * 1000))}</div><div>Trái D9: <b>${hex(best.s9)}</b>${dl} · thô ${best.d9}</div><div>Phải DA: <b>${hex(best.sa)}</b>${dr} · thô ${best.da}</div>`;
+      tip.style.display = 'block';
+      const tw = tip.offsetWidth;
+      tip.style.left = (x + 12 + tw > w ? x - tw - 12 : x + 12) + 'px';
+      tip.style.top = '16px';
+    } else tip.style.display = 'none';
+  }
+
+  canvas.addEventListener('pointermove', e => { hoverX = e.offsetX; });
+  canvas.addEventListener('pointerleave', () => { hoverX = null; });
+  (function loop() { draw(); drawRadar(); statusTick(); requestAnimationFrame(loop); })();
+
+  function statusTick() {
+    const age = Date.now() - lastRx;
+    const on = lastRx && age < 1500;
+    document.getElementById('dot').className = 'dot' + (on ? ' on' : '');
+    document.getElementById('conn').textContent = !lastRx ? 'Đang chờ dữ liệu…' : on ? 'Đang nhận' : `Mất dữ liệu ${Math.round(age / 1000)} s`;
+    const recent = samples.filter(s => s.rx * 1000 > Date.now() - 3000).length;
+    document.getElementById('rate').textContent = `${(recent / 3).toFixed(1)} mẫu/s`;
+  }
+
+  document.getElementById('btnBase').onclick = startBaseline;
+  for (const [k, id] of Object.entries(gIds)) document.getElementById(id).onchange = e => { geo[k] = +e.target.value; saveGeo(); };
+  document.getElementById('calRows').onclick = e => {
+    const i = e.target.dataset.del; if (i == null) return;
+    calPts.splice(+i, 1); saveGeo();
+  };
+  document.getElementById('btnGeoReset').onclick = () => { geo = Object.assign({}, GEO_DEFAULT); calPts = CAL_DEFAULT.slice(); saveGeo(); };
+  document.getElementById('btnFit').onclick = () => {
+    const r = fitGeo();
+    if (!r) { document.getElementById('fitInfo').textContent = 'Cần ít nhất một điểm có số đo ≥ +3.'; return; }
+    geo = Object.assign({}, r.g); saveGeo();
+    document.getElementById('fitInfo').textContent += ` · Đã khớp (sai số ${r.e.toFixed(3)}).`;
+  };
+  document.getElementById('btnCap').onclick = e => {
+    if (!base || baseCollect) { document.getElementById('fitInfo').textContent = 'Cần lấy mức nền trước (khi không có vật).'; return; }
+    const btn = e.target, t0 = Date.now() / 1000;
+    btn.disabled = true; btn.textContent = 'Đang ghi 2 s…';
+    setTimeout(() => {
+      const w = samples.filter(x => x.rx >= t0 && x.s9 >= 0 && x.sa >= 0);
+      btn.disabled = false; btn.textContent = 'Ghi điểm tại vị trí vật hiện tại (2 s)';
+      if (w.length < 5) { document.getElementById('fitInfo').textContent = 'Không đủ mẫu, thử lại.'; return; }
+      const avg = k => w.reduce((a, x) => a + x[k], 0) / w.length;
+      calPts.push({ y: +document.getElementById('cY').value, a: +document.getElementById('cA').value,
+                    dl: Math.max(0, avg('s9') - base.l), dr: Math.max(0, avg('sa') - base.r), note: fmtTime(Date.now()) });
+      saveGeo();
+    }, 2000);
+  };
+  showGeo();
+  autoBase.onchange = () => localStorage.setItem('irAutoBase', autoBase.checked ? '1' : '0');
+  document.getElementById('btnPause').onclick = e => {
+    paused = !paused; frozenNow = Date.now();
+    e.target.textContent = paused ? 'Tiếp tục biểu đồ' : 'Tạm dừng biểu đồ';
+  };
+  thrInput.oninput = () => { thr = +thrInput.value; document.getElementById('thrVal').textContent = thr; localStorage.setItem('irThr', thr); };
+
+  // dữ liệu: lấy 300 mẫu gần nhất rồi nghe luồng sự kiện
+  fetch('/api/recent').then(r => r.json()).then(j => j.samples.forEach(s => onSample(s, true))).catch(() => {});
+  // ---- robot: nhịp tim, log, điều khiển ----
+  const $r = id => document.getElementById(id);
+  for (let v = 0x42; v <= 0x47; v++) $r('rbBase').insertAdjacentHTML('beforeend', `<option value="${v}">0x${v.toString(16).toUpperCase()}</option>`);
+  $r('rbBase').value = 0x43;
+  let rbLast = 0, rbUp = null, rbSafeTimer = null;
+  const RESET = { 1: 'bật nguồn', 3: 'phần mềm/OTA', 4: 'lỗi (panic)', 5: 'watchdog ngắt', 6: 'watchdog tác vụ', 9: 'SỤT ÁP' };
+  const kv = line => Object.fromEntries([...line.matchAll(/(\w+)=(\S+)/g)].map(m => [m[1], m[2]]));
+  const syncMotion = () => document.querySelectorAll('.robot .motion').forEach(b => b.disabled = !$r('rbSafe').checked);
+  $r('rbSafe').onchange = () => {
+    clearTimeout(rbSafeTimer);
+    if ($r('rbSafe').checked) rbSafeTimer = setTimeout(() => { $r('rbSafe').checked = false; syncMotion(); }, 600000);
+    syncMotion();
+  };
+  syncMotion();
+  async function rcmd(line) {
+    try { await fetch('/api/cmd', { method: 'POST', body: line }); } catch (e) { rbLog({ line: '!!! không gửi được lệnh', src: 'server' }); }
+  }
+  const baseHex = () => '0x' + (+$r('rbBase').value).toString(16);
+  $r('rbStop').onclick = () => rcmd('s');
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') rcmd('s'); });
+  $r('rbWander').onclick = async () => {
+    await rcmd(`set wsec=${+$r('rbWsec').value} base=${baseHex()} thr=${+$r('rbThr').value}`);
+    rcmd('w');
+  };
+  $r('rbF').onclick = async () => { await rcmd(`set ms=1500 base=${baseHex()}`); rcmd('f'); };
+  $r('rbB').onclick = async () => { await rcmd(`set ms=1500 base=${baseHex()}`); rcmd('b'); };
+  $r('rbCal').onclick = () => rcmd('c');
+  $r('rbD').onclick = () => rcmd('d');
+  $r('rbOta').onclick = () => { if (confirm('Robot sẽ dừng, tải firmware max-robot mới (~15 s) rồi khởi động lại. Tiếp tục?')) rcmd('ota max-robot/max_robot.bin'); };
+
+  let wObs = 0, wStall = 0;
+  function rbLog(ev) {
+    const line = ev.line || '';
+    const el = $r('rbLog');
+    const div = document.createElement('div');
+    if (/fault|stall|glitch|lost|unconfirmed|refuse|!!!|fail/.test(line)) div.className = 'warn';
+    const t = new Date((ev.rx || Date.now() / 1000) * 1000).toLocaleTimeString('vi-VN', { hour12: false });
+    div.textContent = `${t}  ${ev.src === 'server' ? '' : ''}${line}`;
+    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+    el.appendChild(div);
+    while (el.childNodes.length > 400) el.removeChild(el.firstChild);
+    if (atBottom) el.scrollTop = el.scrollHeight;
+    if (line.startsWith('wander begin')) { wObs = 0; wStall = 0; $r('rbObs').textContent = 0; $r('rbStall').textContent = 0; $r('rbMode').textContent = 'đi dạo'; }
+    const w = kv(line);
+    if (line.startsWith('wander state=')) {
+      $r('rbMode').textContent = { forward: 'đi thẳng', back: 'lùi lại', turn: 'đang quay' }[w.state] || w.state;
+      if (w.segment) $r('rbSeg').textContent = w.segment;
+    }
+    if (line.startsWith('wander avoid')) {
+      if (w.cause === 'ir_obstacle') $r('rbObs').textContent = ++wObs; else $r('rbStall').textContent = ++wStall;
+      const side = { left: 'bên trái', right: 'bên phải', both: 'phía trước', none: '' }[w.side] || '';
+      $r('rbLast').textContent = `${t} · ${w.cause === 'ir_obstacle' ? 'IR thấy vật ' + side + ' (trái +' + w.rise.split(',')[0] + ', phải +' + w.rise.split(',')[1] + ')' : 'kẹt bánh'}`;
+    }
+    if (line.startsWith('wander end')) $r('rbMode').textContent = `đã dừng (${w.reason})`;
+  }
+  function rbHb(ev) {
+    rbLast = Date.now();
+    const o = kv(ev.line);
+    $r('rbStatus').textContent = `${ev.src} · sóng ${o.rssi} dBm · chạy ${o.up_s} s · motor ${o.ready === '1' ? 'sẵn sàng' : 'CHƯA sẵn sàng'} · IR ${o.ir === '1' ? 'ok' : 'CHƯA có'}`;
+    if (o.mode === 'idle' && /đi|lùi|quay/.test($r('rbMode').textContent)) $r('rbMode').textContent = 'đứng yên';
+    if (rbUp !== null && +o.up_s < rbUp) rbLog({ line: `!!! robot vừa khởi động lại, lý do: ${RESET[o.reset] || o.reset}`, src: 'server' });
+    rbUp = +o.up_s;
+  }
+  setInterval(() => {
+    const on = rbLast && Date.now() - rbLast < 5000;
+    $r('rbDot').className = 'dot' + (on ? ' on' : '');
+    if (rbLast && !on) $r('rbStatus').textContent = `Mất liên lạc với robot ${Math.round((Date.now() - rbLast) / 1000)} s`;
+  }, 1000);
+  fetch('/api/logs').then(r => r.json()).then(j => j.lines.slice(-200).forEach(rbLog)).catch(() => {});
+
+  const es = new EventSource('/events');
+  es.onmessage = e => {
+    const ev = JSON.parse(e.data);
+    if (ev.type === 'hb') rbHb(ev);
+    else if (ev.type === 'log') rbLog(ev);
+    else onSample(ev);
+  };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+﻿cmake_minimum_required(VERSION 3.16)
+# Chỉ build main + phụ thuộc của nó (bỏ esp_lcd... không dùng; esp_lcd_panel_rgb.c làm gcc 14.2 crash 27/11)
+set(COMPONENTS main)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(max_robot)
