@@ -14,6 +14,8 @@ IR distance sensor) from an ESP32-S3, plus a Wi-Fi dashboard for remote control.
 | `max-ir-test/` | IR sensor protocol research (`IR_RESEARCH.md`) |
 | `max-modules-test/` | Module discovery / command tests |
 
+**Setting up a new Windows PC: see [INSTALL.md](INSTALL.md)** (Vietnamese; ESP-IDF 5.5.2 installed on drive D:, not C:).
+
 Quick start: build with ESP-IDF 5.5 (`idf.py -C max-robot build`), run
 `python max-ir-stream/server/ir_server.py`, open `http://<pc-ip>:8080/`.
 Wi-Fi credentials are stored in ESP32 NVS via `max-ir-stream/tools/set_wifi.py`; create your own

@@ -11,7 +11,13 @@ $ToolsPath = if ($env:MAX_IDF_TOOLS) { $env:MAX_IDF_TOOLS } else { 'D:\.espressi
 if ($env:IDF_PATH -ne $IdfPath -or -not (Get-Command idf.py -ErrorAction SilentlyContinue)) {
     $env:IDF_TOOLS_PATH = $ToolsPath
     # Python 3.14 của hệ thống làm export.ps1 đi tìm venv py3.14 không tồn tại -> ưu tiên Python 3.11 của IDF.
-    $env:PATH = "$ToolsPath\tools\idf-python\3.11.2;$ToolsPath\tools\idf-git\2.39.2\cmd;$env:PATH"
+    # Bộ cài Windows có sẵn idf-python/idf-git; cài thủ công thì đặt MAX_IDF_PYTHON (vd. D:\Python311). Xem INSTALL.md.
+    $prepend = @($env:MAX_IDF_PYTHON) + @(Get-ChildItem "$ToolsPath\tools\idf-python\*" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName) +
+        @(Get-ChildItem "$ToolsPath\tools\idf-git\*\cmd" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName)
+    $prepend = $prepend | Where-Object { $_ -and (Test-Path $_) }
+    if ($prepend) { $env:PATH = (($prepend -join ';') + ';' + $env:PATH) }
     $log = Join-Path $env:TEMP 'max_idf_export.log'
     . (Join-Path $IdfPath 'export.ps1') *> $log
     if (-not (Get-Command idf.py -ErrorAction SilentlyContinue)) {
