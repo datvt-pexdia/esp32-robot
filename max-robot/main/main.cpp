@@ -4,12 +4,12 @@
 // - Lệnh từ server (UDP 47802) hoặc serial, mỗi dòng một lệnh:
 //     q / e       quay tại chỗ trái / phải 90° (tbase, cân bằng quãng hai bánh)
 //     f / b       chạy thẳng tiến / lùi cfg.runUs (tối đa 4 s), có cân bằng bản 2 (max-balance)
-//     w           đi dạo tự tránh vật trong wsec giây (tối đa 300)
+//     w           đi dạo wsec giây (tối đa 300): đi thẳng, gặp vật (~16 cm) thì quay tại chỗ từng 30° tới khi IR hết thấy, không lùi
 //     s           dừng ngay (cả khi đang đi dạo)
 //     c           lấy lại mức nền IR (đứng yên, không có vật phía trước)
 //     d           dò lại motor + IR
 //     cfg         in cấu hình
-//     set k=v ... base=0x43 tl=0 tr=0 bal=1 ms=1500 b0=0.5 wsec=60 thr=20
+//     set k=v ... base=0x43 tl=0 tr=0 bal=1 ms=1500 b0=0.5 wsec=60 thr=50
 //     ota <đường dẫn>  cập nhật firmware từ http://<server>:8080/fw/<đường dẫn>
 // - Không có chuyển động nào lúc khởi động.
 #include "protocol.h"
@@ -266,9 +266,8 @@ struct Config {
     bool balance = true;
     int64_t runUs = 1500000;
     int wanderS = 60;
-    int irRise = 20;      // chênh so với nền để coi là vật cản (nhiễu tối ±6-8, sáng ±1-2)
+    int irRise = 50;      // chênh so với nền để coi là vật cản. Tường 27/11: 26 cm +33, 16 cm +60 (~2,7/cm) -> dừng ~16 cm
     int turnBase = 0x45;  // quay tại chỗ cần lực hơn (lốp miết ngang): ở 0x43 bánh trái đứng yên (27/11)
-    int backCodes = 40;   // lùi sau khi gặp vật / kẹt: 40 mã ~ 12,5 cm (bánh 80 mm, 80 mã/vòng); 13 mã cũ quá ngắn
 };
 Config cfg;
 QueueHandle_t cmds;
@@ -351,7 +350,7 @@ void saveBias() {
 struct Detector {
     float base[2] = {-1, -1};
     int over[2] = {0, 0};
-    int ddOver = 0;
+    int ddSeen = 0;
     uint32_t lastSeq = 0;
     int64_t lastCreep = 0;
 };
@@ -381,13 +380,11 @@ Obstacle detectorUpdate() {
         if (creep && det.over[e] == 0 && v[e] > det.base[e]) det.base[e] += std::min(0.5f, (v[e] - det.base[e]) * 0.1f);
     }
     o.dd = s.dd;
-    // DD = phát hiện chủ động, không theo ánh sáng: khác EE nhiều lần liền = có vật thật
-    det.ddOver = (s.dd >= 0 && s.dd != 0xEE && s.dd != 0xFF) ? det.ddOver + 1 : 0;
-    for (int e = 0; e < 2; ++e) {
-        const bool ddEye = det.ddOver >= 3 && ((e == 0 ? (s.dd >> 4) : (s.dd & 15)) < 0xE);
-        o.eye[e] = det.over[e] >= 2 || o.rise[e] >= 2 * cfg.irRise || (ddEye && o.rise[e] >= cfg.irRise / 2);
-    }
-    o.hit = o.eye[0] || o.eye[1];
+    for (int e = 0; e < 2; ++e) o.eye[e] = det.over[e] >= 2 || o.rise[e] >= 2 * cfg.irRise;
+    // Analog theo ánh sáng: nền tối (~5) thì vật ~50 cm đã +50 mà DD vẫn EE (27/11). DD (chủ động) chỉ thấy từ ~26 cm
+    // -> chỉ dừng khi DD cũng báo vật 2 mẫu liền.
+    det.ddSeen = (s.dd >= 0 && s.dd != 0xEE && s.dd != 0xFF) ? det.ddSeen + 1 : 0;
+    o.hit = (o.eye[0] || o.eye[1]) && det.ddSeen >= 2;
     return o;
 }
 
@@ -474,7 +471,8 @@ MoveResult move(const char* name, int signL, int signR, int target, int64_t limi
 
     int position[] = {-1, -1}, travel[] = {0, 0}, lastTravel[] = {0, 0};
     unsigned errors[] = {0, 0};
-    int64_t firstValid[] = {-1, -1};
+    int64_t firstValid[] = {-1, -1}, zeroSince[] = {-1, -1};
+    bool zeroLogged[] = {false, false};
     const int64_t start = esp_timer_get_time();
     int64_t lastMotion[] = {start, start}, moveStart[] = {-1, -1};
     int64_t nextCtl = start + ctlEvery, nextDither = start + ditherUs;
@@ -516,11 +514,24 @@ MoveResult move(const char* name, int signL, int signR, int target, int64_t limi
             errors[slot] = 0;
             const int prev = position[slot];
             const int delta = prev >= 0 ? wrapDelta(reply.value, prev) : 0;
+            // Motor báo 0 cả một đoạn ở vị trí cố định (27/11: trái sau 08, phải sau 48, mỗi vòng một lần): coi là
+            // "chưa biết", giữ vị trí cũ, số thật đầu tiên sau đó cộng theo wrapDelta (±40 mã, < 1 s thì không nhầm vòng).
             const bool zeroGlitch = reply.value == 0 && prev >= 0 && !nearZero(prev);
-            if (zeroGlitch || magnitude(delta) > maxJumpCodes) {
+            if (zeroGlitch) {
+                if (zeroSince[slot] < 0) {
+                    zeroSince[slot] = now;
+                    if (!zeroLogged[slot]) net::logf("position_zero slot=%u prev=%02X (skip)\n", slot, prev);
+                    zeroLogged[slot] = true;
+                }
+                if (now - zeroSince[slot] > 1000000 && !res.untrusted[slot]) {
+                    net::logf("position_glitch slot=%u zero for >1 s after %02X\n", slot, prev);
+                    res.untrusted[slot] = true;
+                }
+            } else if (zeroSince[slot] < 0 && magnitude(delta) > maxJumpCodes) {
                 if (!res.untrusted[slot]) net::logf("position_glitch slot=%u prev=%02X rx=%02X\n", slot, prev, reply.value);
                 res.untrusted[slot] = true;
             } else {
+                zeroSince[slot] = -1;
                 if (prev >= 0) travel[slot] += delta;
                 else firstValid[slot] = now;
                 if (prev >= 0 && prev != reply.value) {
@@ -627,8 +638,6 @@ bool fatal(const MoveResult& r) {
            !r.stopOk;
 }
 
-int randomRange(int lo, int hi) { return lo + static_cast<int>(esp_random() % static_cast<uint32_t>(hi - lo + 1)); }
-
 // Đứng yên (giữ frame dừng) tới khi có n bộ mẫu IR mới: không quyết định theo số đọc lúc đang quay.
 void waitFreshIr(int n) {
     const uint32_t from = readIr().seq;
@@ -638,13 +647,20 @@ void waitFreshIr(int n) {
         vTaskDelay(1);
     }
     det.over[0] = det.over[1] = 0;
-    det.ddOver = 0;
+    det.ddSeen = 0;
+}
+
+// IR hết thấy vật: DD trống, hoặc cả hai mắt dưới nửa ngưỡng. Mắt nhìn ~±30° nên hết thấy = vật ra khỏi góc 30° phía trước.
+bool irClear() {
+    const IrSnap s = readIr();
+    if (s.dd == 0xEE) return true;
+    return s.s9 >= 0 && s.sa >= 0 && s.s9 - det.base[0] < cfg.irRise / 2 && s.sa - det.base[1] < cfg.irRise / 2;
 }
 
 // ---- đi dạo ----
-constexpr int64_t segmentUs = 8000000;  // đi thẳng tối đa 8 s rồi đổi hướng
+constexpr int64_t segmentUs = 8000000;  // một đoạn đi thẳng tối đa 8 s (giới hạn của move), hết đoạn thì đi tiếp
 constexpr int64_t turnLimitUs = 7000000;
-int64_t backLimitUs(int codes) { return 1500000 + codes * 100000LL; }  // ~10 mã/s tệ nhất + dư
+constexpr int turnStepDeg = 30, maxTurnSteps = 12;  // quay từng bước 30°, tối đa một vòng
 
 MoveResult spin(bool left, int deg) {
     net::logf("wander turn=%s deg=%d\n", left ? "left" : "right", deg);
@@ -658,12 +674,11 @@ void wander() {
         return;
     }
     mode = "wander";
-    net::logf("wander begin s=%d base=%02X thr=%d back=%d b0=%.2f\n", cfg.wanderS, cfg.base, cfg.irRise, cfg.backCodes,
-              bias0);
+    net::logf("wander begin s=%d base=%02X thr=%d b0=%.2f\n", cfg.wanderS, cfg.base, cfg.irRise, bias0);
     const char* why = "time_limit";
     unsigned segments = 0, obstacles = 0, stalls = 0, escapes = 0, stuckRun = 0;
     auto noProgress = [](const MoveResult& m) { return !strcmp(m.reason, "stall"); };
-    // sau mỗi động tác: lỗi nặng -> dừng; 4 động tác liền không nhúc nhích (kể cả gỡ kẹt) -> dừng, cần người
+    // sau mỗi động tác: lỗi nặng -> dừng; 4 động tác liền không nhúc nhích -> dừng, cần người
     auto ok = [&](const MoveResult& m) {
         if (fatal(m)) {
             why = m.reason;
@@ -677,7 +692,6 @@ void wander() {
         }
         return true;
     };
-    auto back = [&](int codes) { return move("back", -1, -1, codes, backLimitUs(codes), false, true); };
     if (!calibrateIr()) {
         why = "no_ir_baseline";
     } else {
@@ -691,44 +705,40 @@ void wander() {
             if (segments > 1 && readIr().dd == 0xEE) calibrateIr(600000);
             const MoveResult r = move("forward", 1, 1, 0, segmentUs, true, true);
             if (!ok(r)) break;
-            bool left;
-            int deg;
             const bool hitIr = !strcmp(r.reason, "ir_obstacle"), hitStall = !strcmp(r.reason, "stall");
-            if (hitIr || hitStall) {
-                hitIr ? ++obstacles : ++stalls;
-                net::logf("wander avoid cause=%s side=%s rise=%d,%d dd=%02X\n", r.reason,
-                          r.obs.eye[0] && r.obs.eye[1] ? "both" : r.obs.eye[0] ? "left" : r.obs.eye[1] ? "right" : "none",
-                          r.obs.rise[0], r.obs.rise[1], r.obs.dd & 0xff);
-                net::logf("wander state=back codes=%d\n", cfg.backCodes);
-                const MoveResult b = back(cfg.backCodes);
-                if (!ok(b)) break;
-                if (noProgress(b)) {  // phía sau cũng vướng: nhích lên một chút (vẫn canh IR) rồi quay
+            if (!hitIr && !hitStall) continue;  // đi tự do: hết đoạn mà không gặp gì thì đi thẳng tiếp
+            hitIr ? ++obstacles : ++stalls;
+            net::logf("wander avoid cause=%s side=%s rise=%d,%d dd=%02X\n", r.reason,
+                      r.obs.eye[0] && r.obs.eye[1] ? "both" : r.obs.eye[0] ? "left" : r.obs.eye[1] ? "right" : "none",
+                      r.obs.rise[0], r.obs.rise[1], r.obs.dd & 0xff);
+            // Không có cảm biến sau -> không lùi. Quay tại chỗ về phía xa vật (vật lệch phải -> quay trái), từng bước 30°,
+            // đứng lại đọc IR sau mỗi bước; chỉ đi tiếp khi IR hết thấy vật. Kẹt (IR không thấy gì): quay ít nhất 90°.
+            bool left = hitIr && r.obs.rise[0] != r.obs.rise[1] ? r.obs.rise[1] > r.obs.rise[0] : (esp_random() & 1);
+            const int minSteps = hitStall ? 3 : 1;
+            bool clear = false, failed = false;
+            for (int step = 1; step <= maxTurnSteps && !clear; ++step) {
+                const MoveResult t = spin(left, turnStepDeg);
+                if (!ok(t)) {
+                    failed = true;
+                    break;
+                }
+                if (noProgress(t)) {  // quay bị vướng (thân/bánh chạm vật): đổi chiều quay
                     ++escapes;
-                    net::logf("wander escape=back_stalled -> nudge forward\n");
-                    const MoveResult n = move("forward", 1, 1, cfg.backCodes / 2, backLimitUs(cfg.backCodes / 2), true, true);
-                    if (!ok(n)) break;
+                    left = !left;
+                    net::logf("wander escape=spin_stalled -> turn other way\n");
+                    continue;
                 }
-                if (hitStall || (r.obs.eye[0] && r.obs.eye[1] && magnitude(r.obs.rise[0] - r.obs.rise[1]) < 6)) {
-                    left = esp_random() & 1;  // chính diện hoặc kẹt: quay gần như đầu lại
-                    deg = randomRange(120, 180);
-                } else {
-                    left = r.obs.rise[1] > r.obs.rise[0];  // vật lệch phải -> quay trái
-                    deg = randomRange(60, 110);
-                }
-            } else {
-                left = esp_random() & 1;
-                deg = randomRange(30, 90);
+                waitFreshIr(3);
+                clear = step >= minSteps && irClear();
+                const IrSnap s = readIr();
+                net::logf("wander turn step=%d deg=%d rise=%d,%d clear=%d\n", step, step * turnStepDeg,
+                          static_cast<int>(s.s9 - det.base[0]), static_cast<int>(s.sa - det.base[1]), clear);
             }
-            net::logf("wander state=turn\n");
-            const MoveResult t = spin(left, deg);
-            if (!ok(t)) break;
-            if (noProgress(t)) {  // quay bị vướng (thân/bánh chạm vật): lùi ra rồi quay chiều ngược lại
-                ++escapes;
-                net::logf("wander escape=spin_stalled -> back %d, turn other way\n", cfg.backCodes / 2);
-                const MoveResult b2 = back(cfg.backCodes / 2);
-                if (!ok(b2)) break;
-                const MoveResult t2 = spin(!left, deg);
-                if (!ok(t2)) break;
+            if (failed) break;
+            if (!clear) {
+                why = "boxed_in";
+                net::logf("wander BOXED IN: obstacle still seen after %d deg, need a person\n", maxTurnSteps * turnStepDeg);
+                break;
             }
         }
     }
@@ -742,9 +752,9 @@ void wander() {
 char otaPath[128];
 
 void printConfig() {
-    net::logf("config base=%02X tl=%d tr=%d bal=%d ms=%lld b0=%.2f bsl=%.2f bsr=%.2f wsec=%d thr=%d tbase=%02X back=%d\n",
+    net::logf("config base=%02X tl=%d tr=%d bal=%d ms=%lld b0=%.2f bsl=%.2f bsr=%.2f wsec=%d thr=%d tbase=%02X\n",
               cfg.base, cfg.trim[0], cfg.trim[1], cfg.balance, static_cast<long long>(cfg.runUs / 1000), bias0, biasSpinL,
-              biasSpinR, cfg.wanderS, cfg.irRise, cfg.turnBase, cfg.backCodes);
+              biasSpinR, cfg.wanderS, cfg.irRise, cfg.turnBase);
 }
 
 void applySet(char* line) {
@@ -760,9 +770,8 @@ void applySet(char* line) {
         else if (!strcmp(tok, "bal")) cfg.balance = v != 0;
         else if (!strcmp(tok, "ms")) cfg.runUs = std::max(300L, std::min(4000L, v)) * 1000LL;
         else if (!strcmp(tok, "wsec")) cfg.wanderS = std::max(5L, std::min(300L, v));
-        else if (!strcmp(tok, "thr")) cfg.irRise = std::max(6L, std::min(80L, v));
+        else if (!strcmp(tok, "thr")) cfg.irRise = std::max(6L, std::min(150L, v));
         else if (!strcmp(tok, "tbase")) cfg.turnBase = clampSpeed(static_cast<int>(v));
-        else if (!strcmp(tok, "back")) cfg.backCodes = std::max(10L, std::min(80L, v));
         else if (!strcmp(tok, "bsl") || !strcmp(tok, "bsr")) {
             (tok[2] == 'l' ? biasSpinL : biasSpinR) = clampf(strtof(eq + 1, nullptr), -2.0f, 2.0f);
             saveBias();

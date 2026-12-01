@@ -5,6 +5,13 @@ param([Parameter(ValueFromRemainingArguments = $true)][string[]]$IdfArgs)
 
 # Không dùng 'Stop': PowerShell 5.1 coi stderr của activate.py/idf.py là lỗi và dừng script.
 $ErrorActionPreference = 'Continue'
+# Biến đặt bằng setx chưa tới cửa sổ đang mở (VS Code giữ môi trường cũ) -> đọc thẳng từ registry User.
+foreach ($n in 'MAX_IDF_PATH', 'MAX_IDF_TOOLS', 'MAX_IDF_PYTHON', 'PIP_CACHE_DIR', 'CCACHE_DIR') {
+    if (-not (Get-Item "env:$n" -ErrorAction SilentlyContinue)) {
+        $v = [Environment]::GetEnvironmentVariable($n, 'User')
+        if ($v) { Set-Item "env:$n" $v }
+    }
+}
 $IdfPath   = if ($env:MAX_IDF_PATH)   { $env:MAX_IDF_PATH }   else { 'D:\esp\v5.5.2\esp-idf' }
 $ToolsPath = if ($env:MAX_IDF_TOOLS) { $env:MAX_IDF_TOOLS } else { 'D:\.espressif' }
 
